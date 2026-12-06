@@ -709,7 +709,9 @@ def documentary_answer(client, question, sources, history=None, emit=None):
         [p for p in visible if p["id"] in stale_ids],
     )
     if any(
-        has_literal_conflict(group, question) or has_explicit_policy_conflict(group, question)
+        has_literal_conflict(group, question)
+        or has_explicit_policy_conflict(group, question)
+        or has_normalized_measure_conflict(group, question)
         for group in groups
     ):
         return finish("conflicting_evidence")
@@ -893,6 +895,53 @@ def measures(text):
                 found.append((float(value), unit))
         i += 1
     return found
+
+
+# A number written in words must not escape full-retrieval contradiction checks.
+# Only fixed units are included: a calendar month is not always 30 days.
+_MEASURE_WORD = "|".join(sorted(UNITS, key=len, reverse=True))
+_MEASURE_TENS = "|".join(sorted(TENS, key=len, reverse=True))
+_MEASURE_UNIT = "|".join(sorted(UNIT_WORDS, key=len, reverse=True))
+_EXPLICIT_MEASURE = re.compile(
+    rf"\b(?P<number>\d+(?:[.,]\d+)*|(?:{_MEASURE_TENS})(?: y (?:{_MEASURE_WORD}))?"
+    rf"|(?:{_MEASURE_WORD})) (?P<unit>{_MEASURE_UNIT})\b"
+)
+
+
+def has_normalized_measure_conflict(items, question):
+    """Compare single explicit measures in identical scoped statements.
+
+    All retrieved passages participate, even those the model would omit. The rest
+    of the sentence (including conditions, negation, and subject) must match.
+    This deliberately avoids inferring equivalence of arbitrary paraphrases.
+    """
+    if MULTIPART.search(normalize(question)):
+        return False
+    seen = {}
+    terms = _terms(question)
+    for item in items:
+        for unit in _units(item["text"]):
+            if not relevant_sentence(terms, unit):
+                continue
+            value = normalize(unit).rstrip(".!?")
+            matches = list(_EXPLICIT_MEASURE.finditer(value))
+            if len(matches) != 1:
+                continue
+            match = matches[0]
+            parsed = measures(match.group())
+            if len(parsed) != 1:
+                continue
+            amount, measure_unit = parsed[0]
+            # Do not equate jornadas with days or other distinct natural units:
+            # leave the original unit word in the key and normalize only the number.
+            key = (
+                value[: match.start("number")] + "#" + value[match.end("number") :],
+                measure_unit,
+            )
+            if key in seen and seen[key] != amount:
+                return True
+            seen[key] = amount
+    return False
 
 
 def quoted_numeric_conflict(question, quotes, sources):
