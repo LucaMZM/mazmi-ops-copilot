@@ -710,3 +710,32 @@ def test_explicit_policy_conflict_does_not_mix_superseded_policy():
     _, _, meta = documentary_answer(client, "¿Puedo compartir claves con terceros?", sources)
     assert meta["abstention_reason"] is None
     assert len(calls) == 2
+
+def test_full_retrieval_guard_catches_number_words_before_model_selection():
+    sources = [
+        {"filename": "a.md", "content": "El permiso de formación dura 12 horas."},
+        {"filename": "b.md", "content": "El permiso de formación dura dieciséis horas."},
+    ]
+    client, calls = scripted()
+    _, _, meta = documentary_answer(client, "¿Cuántas horas dura el permiso de formación?", sources)
+    assert meta["abstention_reason"] == "conflicting_evidence"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ("El permiso dura 12 horas.", "El permiso dura doce horas."),
+        ("El permiso de formación dura 12 horas.", "El permiso médico dura dieciséis horas."),
+        ("El permiso dura 12 horas.", "El permiso dura doce jornadas."),
+        (
+            "El permiso dura 12 horas con autorización.",
+            "El permiso dura dieciséis horas sin autorización.",
+        ),
+    ],
+)
+def test_normalized_measure_conflict_preserves_scope_and_units(first, second):
+    from app.evidence import has_normalized_measure_conflict
+
+    items = [{"text": first}, {"text": second}]
+    assert not has_normalized_measure_conflict(items, "¿Cuánto dura el permiso?")
