@@ -661,3 +661,52 @@ def test_no_headline_is_read_from_a_whole_table():
     client, _ = scripted(selection(row), verdict("Finanzas"))
     text, _, meta = documentary_answer(client, "¿Quién aprueba un gasto de 800 euros?", sources)
     assert text.startswith("Respuesta: Finanzas")
+
+def test_opposite_permission_wording_blocks_an_unselected_contradiction():
+    sources = [
+        {"filename": "a.md", "content": "Está permitido compartir claves con terceros."},
+        {"filename": "b.md", "content": "Se prohíbe compartir claves con terceros."},
+    ]
+    client, calls = scripted()
+    _, _, meta = documentary_answer(client, "¿Puedo compartir claves con terceros?", sources)
+    assert meta["abstention_reason"] == "conflicting_evidence"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        (
+            "Se permite compartir claves con proveedores.",
+            "Se prohíbe compartir claves con clientes.",
+        ),
+        (
+            "Se permite compartir claves con autorización.",
+            "Se prohíbe compartir claves sin autorización.",
+        ),
+        (
+            "Se permite compartir claves con terceros.",
+            "Está permitido compartir claves con terceros.",
+        ),
+    ],
+)
+def test_explicit_policy_conflict_preserves_scope_and_agreement(first, second):
+    from app.evidence import has_explicit_policy_conflict
+
+    items = [{"text": first}, {"text": second}]
+    assert not has_explicit_policy_conflict(items, "¿Puedo compartir claves?")
+
+
+def test_explicit_policy_conflict_does_not_mix_superseded_policy():
+    sources = [
+        {"filename": "current.md", "content": "Está permitido compartir claves con terceros."},
+        {
+            "filename": "old.md",
+            "content": "Se prohíbe compartir claves con terceros.",
+            "superseded": True,
+        },
+    ]
+    client, calls = scripted(selection(sources[0]["content"]), verdict("Está permitido"))
+    _, _, meta = documentary_answer(client, "¿Puedo compartir claves con terceros?", sources)
+    assert meta["abstention_reason"] is None
+    assert len(calls) == 2

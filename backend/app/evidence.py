@@ -279,6 +279,39 @@ def has_literal_conflict(items, question=None):
     return False
 
 
+# Match explicit opposite policy wording without discarding the scope or conditions.
+_POLICY_POLARITY = re.compile(
+    r"\b(?:(?P<deny>no se permite|no se autoriza|no esta permitid[oa]|"
+    r"se prohibe|esta prohibid[oa]|queda prohibid[oa])|"
+    r"(?P<allow>se permite|se autoriza|esta permitid[oa]|queda autorizad[oa]))\b"
+)
+
+
+def has_explicit_policy_conflict(items, question):
+    """Detect opposite permission statements with the same literal proposition.
+
+    Conditions and subjects remain part of the key. This is intentionally not
+    a general semantic contradiction classifier.
+    """
+    seen = {}
+    terms = _terms(question)
+    for item in items:
+        for unit in _units(item["text"]):
+            if not relevant_sentence(terms, unit):
+                continue
+            value = normalize(unit).rstrip(".!?")
+            matches = list(_POLICY_POLARITY.finditer(value))
+            if len(matches) != 1:
+                continue
+            marker = matches[0]
+            key = value[: marker.start()] + "#" + value[marker.end() :]
+            polarity = marker.lastgroup
+            if key in seen and seen[key] != polarity:
+                return True
+            seen[key] = polarity
+    return False
+
+
 # Narrow domain facets: absence is checkable; presence still does not prove entailment.
 FACT_FACETS = {
     "pay": r"\b(salario\w*|sueldo\w*|remuneraci\w*|retribuci\w*|salary|wages?|pay)\b",
@@ -675,7 +708,10 @@ def documentary_answer(client, question, sources, history=None, emit=None):
         [p for p in visible if p["id"] not in stale_ids],
         [p for p in visible if p["id"] in stale_ids],
     )
-    if any(has_literal_conflict(group, question) for group in groups):
+    if any(
+        has_literal_conflict(group, question) or has_explicit_policy_conflict(group, question)
+        for group in groups
+    ):
         return finish("conflicting_evidence")
     if emit:
         emit({"type": "status", "text": "Comprobando suficiencia de la evidencia…"})
@@ -1044,8 +1080,8 @@ def _quoted_assessment(client, question, history, items, visible, meta, finish, 
                 "Copia las frases exactamente como aparecen, sin resumir ni cambiar palabras."
             ),
         }
-    # A passage the model says states the datum but did not quote still takes part in the
-    # check, with its own literal text, so a different value cannot be left out.
+    # Verify the selected quotes and their source passages. The earlier full-retrieval
+    # guards cover literal and explicit policy conflicts even in unselected passages.
     selected = [items[i - 1] for i in sorted(quotes)]
     joined = "\n".join(p["text"] for p in selected)
     for guard, why in (
