@@ -42,7 +42,9 @@ _RETRIEVAL_NUMBERS = (
     "lexical_candidates",
     "unique_candidates",
 )
-_RETRIEVAL_LABELS = ("strategy", "lexical_query_mode", "embedding_collection", "abstention_reason")
+_RETRIEVAL_LABELS = (
+    "strategy", "lexical_query_mode", "embedding_collection", "abstention_reason", "context_mode"
+)
 _SELECTED_FIELDS = (
     "chunk_id",
     "score",

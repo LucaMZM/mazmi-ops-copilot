@@ -46,6 +46,7 @@ from .audit import audit
 from .auth import COOKIE, CurrentUser, Principal
 from .auth import router as auth_router
 from .config import settings
+from .conversation_context import documentary_history, documentary_queries
 from .conversations import router as conversations_router
 from .db import DatabaseBusy, close_pool, get_conn
 from .diagnostics import router as diagnostics_router
@@ -326,9 +327,7 @@ def load_history(conversation_id: str | None, user: Principal) -> list[dict]:
 
 
 def gather_sources(payload: ChatRequest, history: list[dict], user: Principal):
-    retrieval_query = "\n".join(
-        [m["content"] for m in history if m["role"] == "user"][-2:] + [payload.message]
-    )[-12000:]
+    retrieval_query, lexical_query = documentary_queries(payload.message, history)
     started = time.perf_counter()
     prepared = prepare_query(retrieval_query)  # Provider call: no connection held.
     embedding_ms = int((time.perf_counter() - started) * 1000)
@@ -340,11 +339,12 @@ def gather_sources(payload: ChatRequest, history: list[dict], user: Principal):
             retrieval_query,
             limit=6,
             diagnostics=diagnostics,
-            lexical_query=payload.message,
+            lexical_query=lexical_query,
             prepared=prepared,
         )
         mark_superseded(conn, user.workspace_id, sources)
     diagnostics["embedding_ms"] = embedding_ms
+    diagnostics["context_mode"] = "explicit_followup" if history else "standalone"
     return sources, diagnostics, int((time.perf_counter() - started) * 1000)
 
 
@@ -532,7 +532,7 @@ def run_chat(
     if replayed is not None:
         return replayed
     conversation_id = str(payload.conversation_id) if payload.conversation_id else None
-    history = load_history(conversation_id, user)
+    history = documentary_history(payload.message, load_history(conversation_id, user))
     tools = requested_tools(payload.message, payload.mode)
     read_tickets = read_tickets_for(user)
     try:
